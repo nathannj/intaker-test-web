@@ -260,8 +260,6 @@ export async function updateTask(
     title: string;
     description?: string | null;
     assigneeId?: string | null;
-    /** PUT is a full replace: omitting this clears the estimate. */
-    storyPoints: number | null;
   }
 ): Promise<TaskDto> {
   return apiRequest<TaskDto>(`/api/Tasks/${id}`, {

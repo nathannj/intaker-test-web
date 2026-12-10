@@ -35,6 +35,7 @@ import { Loader2, Pencil, Trash2 } from "lucide-react";
 import {
   getTask,
   updateTask,
+  updateTaskStoryPoints,
   deleteTask,
   type TaskDto,
   type TeamMemberDto,
@@ -112,11 +113,14 @@ export function TaskDetailDialog({
     if (!taskId || !form.title.trim() || !storyPoints.ok) return;
     setSaving(true);
     try {
+      // Story points have their own endpoint; PUT leaves them unchanged.
+      if (storyPoints.value !== (task?.storyPoints ?? null)) {
+        await updateTaskStoryPoints(taskId, storyPoints.value);
+      }
       const updated = await updateTask(taskId, {
         title: form.title.trim(),
         description: form.description.trim() || null,
         assigneeId: form.assigneeId || null,
-        storyPoints: storyPoints.value,
       });
       setTask(updated);
       setEditing(false);
