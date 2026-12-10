@@ -7,6 +7,7 @@ import { AuthProvider } from "@/contexts/AuthContext";
 import { AppLayout } from "@/components/AppLayout";
 import Index from "./pages/Index";
 import Dashboard from "./pages/Dashboard";
+import Insights from "./pages/Insights";
 import Teams from "./pages/Teams";
 import UsersPage from "./pages/Users";
 import Login from "./pages/Login";
@@ -31,6 +32,14 @@ const App = () => (
               element={
                 <AppLayout>
                   <Dashboard />
+                </AppLayout>
+              }
+            />
+            <Route
+              path="/insights"
+              element={
+                <AppLayout>
+                  <Insights />
                 </AppLayout>
               }
             />
