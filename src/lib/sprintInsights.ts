@@ -88,3 +88,105 @@ export const TONE_CLASSES: Record<Tone, string> = {
   bad: "border-destructive/30 bg-destructive/10 text-destructive",
   neutral: "border-border bg-muted text-muted-foreground",
 };
+
+// ---- Range, filtering and paging for the Insights page ----
+// A team has roughly 26 sprints a year, so the API returns all of them and these run in the browser.
+
+export type SprintRange = "last6" | "last12" | "6m" | "12m" | "all";
+
+export const SPRINT_RANGES: { value: SprintRange; label: string }[] = [
+  { value: "last6", label: "Last 6 sprints" },
+  { value: "last12", label: "Last 12 sprints" },
+  { value: "6m", label: "Last 6 months" },
+  { value: "12m", label: "Last 12 months" },
+  { value: "all", label: "All time" },
+];
+
+/** About six months of two-week sprints: enough to see a trend while the chart stays readable. */
+export const DEFAULT_SPRINT_RANGE: SprintRange = "last12";
+
+/** Beyond this the chart's bars become slivers; the table still lists everything in range. */
+export const CHART_MAX_SPRINTS = 26;
+
+interface DatedSprint {
+  phase: SprintPhase;
+  endDate: string;
+}
+
+/**
+ * Sprints that have started (active or closed) within the range, oldest first. Upcoming sprints are not part
+ * of any range: they have no history yet, so callers show them separately.
+ */
+export function sprintsInRange<T extends DatedSprint>(sprints: T[], range: SprintRange, now: Date = new Date()): T[] {
+  const started = sprints.filter((s) => s.phase !== "Upcoming");
+  switch (range) {
+    case "last6":
+      return started.slice(-6);
+    case "last12":
+      return started.slice(-12);
+    case "6m":
+    case "12m": {
+      const since = new Date(now);
+      since.setMonth(since.getMonth() - (range === "6m" ? 6 : 12));
+      // Any sprint that was still running at the start of the window counts.
+      return started.filter((s) => Date.parse(s.endDate) >= since.getTime());
+    }
+    default:
+      return started;
+  }
+}
+
+export type HealthFilter = "all" | "attention" | SprintHealth;
+
+export const HEALTH_FILTERS: { value: HealthFilter; label: string }[] = [
+  { value: "all", label: "Any health" },
+  { value: "attention", label: "Needs attention" },
+  { value: "Overcommitted", label: "Overcommitted" },
+  { value: "UnderDelivered", label: "Under-delivered" },
+  { value: "AtRisk", label: "At risk" },
+  { value: "Healthy", label: "Healthy / delivered" },
+  { value: "NotEnoughData", label: "Not enough data" },
+];
+
+const NEEDS_ATTENTION: SprintHealth[] = ["Overcommitted", "UnderDelivered", "AtRisk"];
+
+interface FilterableSprint {
+  name: string;
+  health: SprintHealth;
+}
+
+export function filterSprints<T extends FilterableSprint>(sprints: T[], query: string, health: HealthFilter): T[] {
+  const q = query.trim().toLowerCase();
+  return sprints.filter(
+    (s) =>
+      (q === "" || s.name.toLowerCase().includes(q)) &&
+      (health === "all" || (health === "attention" ? NEEDS_ATTENTION.includes(s.health) : s.health === health)),
+  );
+}
+
+export interface Page<T> {
+  items: T[];
+  /** 1-based, clamped to the available pages. */
+  page: number;
+  pageCount: number;
+  /** 1-based index of the first and last item shown; 0 when empty. */
+  from: number;
+  to: number;
+  total: number;
+}
+
+export function paginate<T>(items: T[], page: number, pageSize: number): Page<T> {
+  const total = items.length;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const current = Math.min(Math.max(1, page), pageCount);
+  const start = (current - 1) * pageSize;
+  const pageItems = items.slice(start, start + pageSize);
+  return {
+    items: pageItems,
+    page: current,
+    pageCount,
+    from: total === 0 ? 0 : start + 1,
+    to: start + pageItems.length,
+    total,
+  };
+}

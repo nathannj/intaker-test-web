@@ -1,5 +1,6 @@
 import { Progress } from "@/components/ui/progress";
 import { SprintHealthBadge } from "@/components/SprintHealthBadge";
+import { UnestimatedWarning } from "@/components/UnestimatedWarning";
 import type { SprintInsightDto } from "@/lib/api";
 import type { SprintPointsSummary } from "@/lib/storyPoints";
 
@@ -30,11 +31,7 @@ export function SprintProgress({ summary, insight }: SprintProgressProps) {
         <span className="text-sm font-medium tabular-nums" aria-live="polite">
           {label}
         </span>
-        {unestimatedCount > 0 && (
-          <span className="text-xs text-muted-foreground">
-            {unestimatedCount} {unestimatedCount === 1 ? "task" : "tasks"} unestimated
-          </span>
-        )}
+        <UnestimatedWarning count={unestimatedCount} />
         {insight?.suggestedPoints != null && (
           <span
             className="text-xs text-muted-foreground sm:ml-auto"
