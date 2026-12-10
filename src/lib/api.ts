@@ -109,6 +109,8 @@ export interface SprintDto {
 export interface BoardTaskDto {
   id: string;
   title: string;
+  /** 1-100, or null when unestimated. */
+  storyPoints: number | null;
   assigneeId: string | null;
   assigneeName: string | null;
 }
@@ -160,6 +162,8 @@ export interface TaskDto {
   title: string;
   description: string | null;
   status: string;
+  /** 1-100, or null when unestimated. */
+  storyPoints: number | null;
   assigneeId: string | null;
   assigneeName: string | null;
   sprintId: string;
@@ -175,6 +179,7 @@ export async function createTask(data: {
   description?: string | null;
   assigneeId?: string | null;
   sprintId: string;
+  storyPoints?: number | null;
 }): Promise<TaskDto> {
   return apiRequest<TaskDto>("/api/Tasks", {
     method: "POST",
@@ -192,6 +197,8 @@ export async function updateTask(
     title: string;
     description?: string | null;
     assigneeId?: string | null;
+    /** PUT is a full replace: omitting this clears the estimate. */
+    storyPoints: number | null;
   }
 ): Promise<TaskDto> {
   return apiRequest<TaskDto>(`/api/Tasks/${id}`, {
@@ -213,6 +220,17 @@ export async function updateTaskStatus(
   await apiRequest<void>(`/api/Tasks/${taskId}/status`, {
     method: "PATCH",
     body: JSON.stringify({ status }),
+  });
+}
+
+/** Sets or clears (null) only the story points, leaving other fields untouched. */
+export async function updateTaskStoryPoints(
+  taskId: string,
+  storyPoints: number | null
+): Promise<void> {
+  await apiRequest<void>(`/api/Tasks/${taskId}/story-points`, {
+    method: "PATCH",
+    body: JSON.stringify({ storyPoints }),
   });
 }
 

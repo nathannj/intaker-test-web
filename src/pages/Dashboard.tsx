@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   getSprints,
   getSprintBoard,
   updateTaskStatus,
+  updateTaskStoryPoints,
   createSprint,
   updateSprint,
   getTeams,
@@ -49,6 +50,9 @@ import {
 } from "@hello-pangea/dnd";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { TaskDetailDialog } from "@/components/TaskDetailDialog";
+import { StoryPointsBadge } from "@/components/StoryPointsBadge";
+import { SprintProgress } from "@/components/SprintProgress";
+import { summarizeSprintPoints } from "@/lib/storyPoints";
 
 const STATUS_MAP: Record<string, { label: string; value: number; bg: string; headerAccent: string }> = {
   toDo:       { label: "To Do",       value: 0, bg: "bg-[hsl(var(--column-todo))]",       headerAccent: "bg-[hsl(var(--column-todo-header))]" },
@@ -74,8 +78,13 @@ function getInitials(name: string | null): string {
 
 const TaskCard = React.forwardRef<
   HTMLDivElement,
-  { task: BoardTaskDto; index: number; onClick: () => void }
->(function TaskCard({ task, index, onClick }, _ref) {
+  {
+    task: BoardTaskDto;
+    index: number;
+    onClick: () => void;
+    onStoryPointsChange: (value: number | null) => void;
+  }
+>(function TaskCard({ task, index, onClick, onStoryPointsChange }, _ref) {
   return (
     <Draggable draggableId={task.id} index={index}>
       {(provided, snapshot) => (
@@ -91,7 +100,10 @@ const TaskCard = React.forwardRef<
             onClick={onClick}
           >
             <CardContent className="p-3">
-              <p className="text-sm font-medium leading-snug">{task.title}</p>
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-sm font-medium leading-snug">{task.title}</p>
+                <StoryPointsBadge value={task.storyPoints} onChange={onStoryPointsChange} />
+              </div>
               <div className="mt-2 flex items-center gap-1.5">
                 {task.assigneeName ? (
                   <>
@@ -122,12 +134,14 @@ function BoardColumn({
   tasks,
   onTaskClick,
   onAddTask,
+  onStoryPointsChange,
 }: {
   title: string;
   statusKey: string;
   tasks: BoardTaskDto[];
   onTaskClick: (taskId: string) => void;
   onAddTask: () => void;
+  onStoryPointsChange: (taskId: string, value: number | null) => void;
 }) {
   return (
     <div className="flex flex-col min-w-[280px] flex-1">
@@ -167,6 +181,7 @@ function BoardColumn({
                   task={task}
                   index={index}
                   onClick={() => onTaskClick(task.id)}
+                  onStoryPointsChange={(value) => onStoryPointsChange(task.id, value)}
                 />
               ))
             )}
@@ -324,6 +339,39 @@ const Dashboard = () => {
     }
   }, [board, toast]);
 
+  const handleStoryPointsChange = useCallback(async (taskId: string, value: number | null) => {
+    type ColumnKey = keyof Pick<SprintBoardDto, "toDo" | "inProgress" | "done">;
+    const setPoints = (b: SprintBoardDto, points: number | null): SprintBoardDto => {
+      const next = { ...b };
+      for (const key of ["toDo", "inProgress", "done"] as ColumnKey[]) {
+        next[key] = b[key].map((t) => (t.id === taskId ? { ...t, storyPoints: points } : t));
+      }
+      return next;
+    };
+
+    // Optimistic update; only this task's points are rolled back on failure,
+    // so a concurrent drag or edit of another card is not undone.
+    let previous: number | null = null;
+    setBoard((b) => {
+      if (!b) return b;
+      const current = [...b.toDo, ...b.inProgress, ...b.done].find((t) => t.id === taskId);
+      previous = current?.storyPoints ?? null;
+      return setPoints(b, value);
+    });
+
+    try {
+      await updateTaskStoryPoints(taskId, value);
+    } catch (err) {
+      setBoard((b) => (b ? setPoints(b, previous) : b));
+      const apiErr = err as ErrorResponse;
+      toast({
+        variant: "destructive",
+        title: "Failed to update story points",
+        description: apiErr.message || "Please try again.",
+      });
+    }
+  }, [toast]);
+
   const onDragEnd = useCallback((result: DropResult) => {
     const { source, destination, draggableId } = result;
     if (!destination) return;
@@ -438,6 +486,10 @@ const Dashboard = () => {
   };
 
   const selectedSprint = sprints.find((s) => s.id === selectedSprintId);
+
+  // Derived from the live board, so drags (including reopening Done tasks) and estimate
+  // changes update the header immediately, together with their optimistic updates.
+  const pointsSummary = useMemo(() => (board ? summarizeSprintPoints(board) : null), [board]);
 
   return (
     <div className="flex flex-col h-full">
@@ -660,6 +712,9 @@ const Dashboard = () => {
         </div>
       )}
 
+      {/* Sprint capacity */}
+      {pointsSummary && !loadingBoard && <SprintProgress summary={pointsSummary} />}
+
       {/* Board */}
       <div className="flex-1 p-6 overflow-x-auto">
         {loadingBoard ? (
@@ -696,6 +751,7 @@ const Dashboard = () => {
                     setViewTaskOpen(true);
                   }}
                   onAddTask={() => handleAddTask(statusKey)}
+                  onStoryPointsChange={handleStoryPointsChange}
                 />
               ))}
             </div>

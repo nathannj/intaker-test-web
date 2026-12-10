@@ -41,6 +41,7 @@ import {
   type ErrorResponse,
 } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
+import { formatStoryPoints, parseStoryPoints, STORY_POINTS_MAX, STORY_POINTS_MIN } from "@/lib/storyPoints";
 
 function getInitials(name: string | null): string {
   if (!name) return "?";
@@ -75,7 +76,8 @@ export function TaskDetailDialog({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [form, setForm] = useState({ title: "", description: "", assigneeId: "" });
+  const [form, setForm] = useState({ title: "", description: "", assigneeId: "", storyPoints: "" });
+  const storyPoints = parseStoryPoints(form.storyPoints);
 
   useEffect(() => {
     if (!taskId || !open) {
@@ -91,6 +93,7 @@ export function TaskDetailDialog({
           title: t.title,
           description: t.description || "",
           assigneeId: t.assigneeId || "",
+          storyPoints: t.storyPoints?.toString() ?? "",
         });
       })
       .catch((err) => {
@@ -106,13 +109,14 @@ export function TaskDetailDialog({
   }, [taskId, open]);
 
   const handleSave = async () => {
-    if (!taskId || !form.title.trim()) return;
+    if (!taskId || !form.title.trim() || !storyPoints.ok) return;
     setSaving(true);
     try {
       const updated = await updateTask(taskId, {
         title: form.title.trim(),
         description: form.description.trim() || null,
         assigneeId: form.assigneeId || null,
+        storyPoints: storyPoints.value,
       });
       setTask(updated);
       setEditing(false);
@@ -219,6 +223,23 @@ export function TaskDetailDialog({
                   </SelectContent>
                 </Select>
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="edit-task-points">Story Points</Label>
+                <Input
+                  id="edit-task-points"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Unestimated"
+                  className="w-32"
+                  value={form.storyPoints}
+                  onChange={(e) => setForm((f) => ({ ...f, storyPoints: e.target.value }))}
+                  aria-invalid={!storyPoints.ok}
+                  aria-describedby="edit-task-points-hint"
+                />
+                <p id="edit-task-points-hint" className={`text-xs ${storyPoints.ok ? "text-muted-foreground" : "text-destructive"}`}>
+                  {storyPoints.ok ? `Optional. Whole number ${STORY_POINTS_MIN}–${STORY_POINTS_MAX}.` : storyPoints.error}
+                </p>
+              </div>
             </div>
             <DialogFooter>
               <Button
@@ -229,13 +250,14 @@ export function TaskDetailDialog({
                     title: task.title,
                     description: task.description || "",
                     assigneeId: task.assigneeId || "",
+                    storyPoints: task.storyPoints?.toString() ?? "",
                   });
                 }}
                 disabled={saving}
               >
                 Cancel
               </Button>
-              <Button onClick={handleSave} disabled={saving || !form.title.trim()}>
+              <Button onClick={handleSave} disabled={saving || !form.title.trim() || !storyPoints.ok}>
                 {saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
                 Save
               </Button>
@@ -279,6 +301,12 @@ export function TaskDetailDialog({
                   ) : (
                     <span className="text-muted-foreground italic">Unassigned</span>
                   )}
+                </div>
+                <div>
+                  <p className="font-medium text-muted-foreground mb-1">Story Points</p>
+                  <p className={task.storyPoints == null ? "text-muted-foreground" : undefined}>
+                    {formatStoryPoints(task.storyPoints)}
+                  </p>
                 </div>
                 <div>
                   <p className="font-medium text-muted-foreground mb-1">Created</p>

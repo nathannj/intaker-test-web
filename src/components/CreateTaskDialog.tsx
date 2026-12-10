@@ -23,6 +23,7 @@ import { Loader2 } from "lucide-react";
 import { createTask, type TaskDto, type TeamMemberDto, type ErrorResponse } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
+import { parseStoryPoints, STORY_POINTS_MAX, STORY_POINTS_MIN } from "@/lib/storyPoints";
 
 interface CreateTaskDialogProps {
   open: boolean;
@@ -51,18 +52,20 @@ export function CreateTaskDialog({
     title: "",
     description: "",
     assigneeId: currentUserId,
+    storyPoints: "",
   });
+  const storyPoints = parseStoryPoints(form.storyPoints);
 
   // Preselect current user if they're in the team or are an admin
   useEffect(() => {
     if (open) {
       const isMember = members.some((m) => m.id === currentUserId);
-      setForm({ title: "", description: "", assigneeId: (isMember || isAdmin) ? currentUserId : "" });
+      setForm({ title: "", description: "", assigneeId: (isMember || isAdmin) ? currentUserId : "", storyPoints: "" });
     }
   }, [open, currentUserId, members, isAdmin]);
 
   const handleCreate = async () => {
-    if (!form.title.trim()) return;
+    if (!form.title.trim() || !storyPoints.ok) return;
     setSaving(true);
     try {
       const task = await createTask({
@@ -70,11 +73,12 @@ export function CreateTaskDialog({
         description: form.description.trim() || null,
         assigneeId: form.assigneeId || null,
         sprintId,
+        storyPoints: storyPoints.value,
       });
       toast({ title: "Task created" });
       onCreated(task);
       onOpenChange(false);
-      setForm({ title: "", description: "", assigneeId: currentUserId });
+      setForm({ title: "", description: "", assigneeId: currentUserId, storyPoints: "" });
     } catch (err) {
       const apiErr = err as ErrorResponse;
       toast({
@@ -137,12 +141,29 @@ export function CreateTaskDialog({
               </SelectContent>
             </Select>
           </div>
+          <div className="space-y-2">
+            <Label htmlFor="task-points">Story Points</Label>
+            <Input
+              id="task-points"
+              type="text"
+              inputMode="numeric"
+              placeholder="Unestimated"
+              className="w-32"
+              value={form.storyPoints}
+              onChange={(e) => setForm((f) => ({ ...f, storyPoints: e.target.value }))}
+              aria-invalid={!storyPoints.ok}
+              aria-describedby="task-points-hint"
+            />
+            <p id="task-points-hint" className={`text-xs ${storyPoints.ok ? "text-muted-foreground" : "text-destructive"}`}>
+              {storyPoints.ok ? `Optional. Whole number ${STORY_POINTS_MIN}–${STORY_POINTS_MAX}.` : storyPoints.error}
+            </p>
+          </div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Cancel
           </Button>
-          <Button onClick={handleCreate} disabled={saving || !form.title.trim()}>
+          <Button onClick={handleCreate} disabled={saving || !form.title.trim() || !storyPoints.ok}>
             {saving && <Loader2 className="h-4 w-4 animate-spin mr-1.5" />}
             Create
           </Button>
