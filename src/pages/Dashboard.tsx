@@ -1,9 +1,13 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   getSprints,
   getSprintBoard,
+  getSprintInsights,
   updateTaskStatus,
+  updateTaskStoryPoints,
   createSprint,
   updateSprint,
   getTeams,
@@ -49,6 +53,11 @@ import {
 } from "@hello-pangea/dnd";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import { TaskDetailDialog } from "@/components/TaskDetailDialog";
+import { StoryPointsBadge } from "@/components/StoryPointsBadge";
+import { SprintProgress } from "@/components/SprintProgress";
+import { summarizeSprintPoints } from "@/lib/storyPoints";
+import { CapacityHint } from "@/components/CapacityHint";
+import { SPRINT_INSIGHTS_KEY } from "@/lib/sprintInsights";
 
 const STATUS_MAP: Record<string, { label: string; value: number; bg: string; headerAccent: string }> = {
   toDo:       { label: "To Do",       value: 0, bg: "bg-[hsl(var(--column-todo))]",       headerAccent: "bg-[hsl(var(--column-todo-header))]" },
@@ -74,8 +83,13 @@ function getInitials(name: string | null): string {
 
 const TaskCard = React.forwardRef<
   HTMLDivElement,
-  { task: BoardTaskDto; index: number; onClick: () => void }
->(function TaskCard({ task, index, onClick }, _ref) {
+  {
+    task: BoardTaskDto;
+    index: number;
+    onClick: () => void;
+    onStoryPointsChange: (value: number | null) => void;
+  }
+>(function TaskCard({ task, index, onClick, onStoryPointsChange }, _ref) {
   return (
     <Draggable draggableId={task.id} index={index}>
       {(provided, snapshot) => (
@@ -91,7 +105,10 @@ const TaskCard = React.forwardRef<
             onClick={onClick}
           >
             <CardContent className="p-3">
-              <p className="text-sm font-medium leading-snug">{task.title}</p>
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-sm font-medium leading-snug">{task.title}</p>
+                <StoryPointsBadge value={task.storyPoints} onChange={onStoryPointsChange} />
+              </div>
               <div className="mt-2 flex items-center gap-1.5">
                 {task.assigneeName ? (
                   <>
@@ -122,12 +139,14 @@ function BoardColumn({
   tasks,
   onTaskClick,
   onAddTask,
+  onStoryPointsChange,
 }: {
   title: string;
   statusKey: string;
   tasks: BoardTaskDto[];
   onTaskClick: (taskId: string) => void;
   onAddTask: () => void;
+  onStoryPointsChange: (taskId: string, value: number | null) => void;
 }) {
   return (
     <div className="flex flex-col min-w-[280px] flex-1">
@@ -167,6 +186,7 @@ function BoardColumn({
                   task={task}
                   index={index}
                   onClick={() => onTaskClick(task.id)}
+                  onStoryPointsChange={(value) => onStoryPointsChange(task.id, value)}
                 />
               ))
             )}
@@ -210,6 +230,15 @@ const Dashboard = () => {
 
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
+  const [searchParams] = useSearchParams();
+  const requestedSprintId = searchParams.get("sprint");
+
+  // Sprint health is computed by the API from saved data, so refetch it after anything that changes tasks or sprints.
+  const queryClient = useQueryClient();
+  const refreshInsights = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: [SPRINT_INSIGHTS_KEY] }),
+    [queryClient],
+  );
 
   // Fetch sprints on mount
   useEffect(() => {
@@ -217,8 +246,11 @@ const Dashboard = () => {
       try {
         const data = await getSprints();
         setSprints(data);
+        // ?sprint=<id> (e.g. from the Insights page) wins, then the active sprint, then the first one.
+        const requested = data.find((s) => s.id === requestedSprintId);
         const active = data.find((s) => s.isActive);
-        if (active) setSelectedSprintId(active.id);
+        if (requested) setSelectedSprintId(requested.id);
+        else if (active) setSelectedSprintId(active.id);
         else if (data.length > 0) setSelectedSprintId(data[0].id);
       } catch (err) {
         const apiErr = err as ErrorResponse;
@@ -232,7 +264,7 @@ const Dashboard = () => {
       }
     }
     fetchSprints();
-  }, [toast]);
+  }, [toast, requestedSprintId]);
 
   // Fetch board when sprint changes
   const fetchBoard = useCallback(async () => {
@@ -313,6 +345,7 @@ const Dashboard = () => {
 
     try {
       await updateTaskStatus(taskId, newStatus);
+      refreshInsights();
     } catch (err) {
       setBoard(prev);
       const apiErr = err as ErrorResponse;
@@ -322,7 +355,41 @@ const Dashboard = () => {
         description: apiErr.message || "Please try again.",
       });
     }
-  }, [board, toast]);
+  }, [board, toast, refreshInsights]);
+
+  const handleStoryPointsChange = useCallback(async (taskId: string, value: number | null) => {
+    type ColumnKey = keyof Pick<SprintBoardDto, "toDo" | "inProgress" | "done">;
+    const setPoints = (b: SprintBoardDto, points: number | null): SprintBoardDto => {
+      const next = { ...b };
+      for (const key of ["toDo", "inProgress", "done"] as ColumnKey[]) {
+        next[key] = b[key].map((t) => (t.id === taskId ? { ...t, storyPoints: points } : t));
+      }
+      return next;
+    };
+
+    // Optimistic update; only this task's points are rolled back on failure,
+    // so a concurrent drag or edit of another card is not undone.
+    let previous: number | null = null;
+    setBoard((b) => {
+      if (!b) return b;
+      const current = [...b.toDo, ...b.inProgress, ...b.done].find((t) => t.id === taskId);
+      previous = current?.storyPoints ?? null;
+      return setPoints(b, value);
+    });
+
+    try {
+      await updateTaskStoryPoints(taskId, value);
+      refreshInsights();
+    } catch (err) {
+      setBoard((b) => (b ? setPoints(b, previous) : b));
+      const apiErr = err as ErrorResponse;
+      toast({
+        variant: "destructive",
+        title: "Failed to update story points",
+        description: apiErr.message || "Please try again.",
+      });
+    }
+  }, [toast, refreshInsights]);
 
   const onDragEnd = useCallback((result: DropResult) => {
     const { source, destination, draggableId } = result;
@@ -362,6 +429,7 @@ const Dashboard = () => {
       });
       const refreshed = await getSprints();
       setSprints(refreshed);
+      refreshInsights();
       setSelectedSprintId(created.id);
       setCreateOpen(false);
       setNewSprint({ name: "", startDate: "", endDate: "", teamId: "" });
@@ -389,6 +457,7 @@ const Dashboard = () => {
       });
       const refreshed = await getSprints();
       setSprints(refreshed);
+      refreshInsights();
       setEditOpen(false);
       toast({ title: "Sprint updated" });
     } catch (err) {
@@ -424,20 +493,44 @@ const Dashboard = () => {
       }
     }
     fetchBoard();
+    refreshInsights();
     // Also refresh sprint list for task counts
     getSprints().then(setSprints).catch(() => {});
   };
 
   const handleTaskUpdated = () => {
     fetchBoard();
+    refreshInsights();
   };
 
   const handleTaskDeleted = () => {
     fetchBoard();
+    refreshInsights();
     getSprints().then(setSprints).catch(() => {});
   };
 
   const selectedSprint = sprints.find((s) => s.id === selectedSprintId);
+
+  // Health of the selected sprint, from its team's insights.
+  const selectedTeamId = selectedSprint?.teamId ?? null;
+  const { data: teamInsights } = useQuery({
+    queryKey: [SPRINT_INSIGHTS_KEY, selectedTeamId],
+    queryFn: () => getSprintInsights(selectedTeamId),
+    enabled: !!selectedTeamId,
+  });
+  const selectedInsight = teamInsights?.sprints.find((s) => s.sprintId === selectedSprintId) ?? null;
+
+  // Suggested capacity in the Create Sprint dialog: the admin's chosen team, or the member's own team.
+  const capacityTeamId = isAdmin ? newSprint.teamId || null : sprints[0]?.teamId ?? null;
+  const { data: capacityInsights, isLoading: loadingCapacity, isError: capacityFailed } = useQuery({
+    queryKey: [SPRINT_INSIGHTS_KEY, capacityTeamId],
+    queryFn: () => getSprintInsights(capacityTeamId),
+    enabled: createOpen && (!isAdmin || !!capacityTeamId),
+  });
+
+  // Derived from the live board, so drags (including reopening Done tasks) and estimate
+  // changes update the header immediately, together with their optimistic updates.
+  const pointsSummary = useMemo(() => (board ? summarizeSprintPoints(board) : null), [board]);
 
   return (
     <div className="flex flex-col h-full">
@@ -585,6 +678,15 @@ const Dashboard = () => {
                     />
                   </div>
                 </div>
+                {(!isAdmin || newSprint.teamId) && (
+                  <CapacityHint
+                    insights={capacityInsights}
+                    loading={loadingCapacity}
+                    failed={capacityFailed}
+                    startDate={newSprint.startDate}
+                    endDate={newSprint.endDate}
+                  />
+                )}
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setCreateOpen(false)} disabled={creating}>
@@ -660,6 +762,9 @@ const Dashboard = () => {
         </div>
       )}
 
+      {/* Sprint capacity */}
+      {pointsSummary && !loadingBoard && <SprintProgress summary={pointsSummary} insight={selectedInsight} />}
+
       {/* Board */}
       <div className="flex-1 p-6 overflow-x-auto">
         {loadingBoard ? (
@@ -696,6 +801,7 @@ const Dashboard = () => {
                     setViewTaskOpen(true);
                   }}
                   onAddTask={() => handleAddTask(statusKey)}
+                  onStoryPointsChange={handleStoryPointsChange}
                 />
               ))}
             </div>

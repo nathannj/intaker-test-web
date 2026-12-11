@@ -109,6 +109,8 @@ export interface SprintDto {
 export interface BoardTaskDto {
   id: string;
   title: string;
+  /** 1-100, or null when unestimated. */
+  storyPoints: number | null;
   assigneeId: string | null;
   assigneeName: string | null;
 }
@@ -153,6 +155,69 @@ export async function getSprintBoard(sprintId: string): Promise<SprintBoardDto> 
   return apiRequest<SprintBoardDto>(`/api/Sprints/${sprintId}/board`);
 }
 
+// --- Sprint insights ---
+
+export type SprintPhase = "Upcoming" | "Active" | "Closed";
+export type SprintHealth = "Healthy" | "AtRisk" | "Overcommitted" | "UnderDelivered" | "NotEnoughData";
+export type TrendDirection = "Improving" | "Declining" | "Stable" | "NotEnoughData";
+
+/** Story points completed per sprint day over the team's recent finished sprints. */
+export interface CapacityBaselineDto {
+  medianPointsPerDay: number;
+  minPointsPerDay: number;
+  maxPointsPerDay: number;
+  sprintsConsidered: number;
+}
+
+export interface SprintTrendDto {
+  direction: TrendDirection;
+  /** Average share of planned points delivered (0-1). */
+  recentCompletionRate: number | null;
+  previousCompletionRate: number | null;
+  /** Relative change in points per day, recent vs previous (0.1 = +10%). */
+  velocityChange: number | null;
+  sprintsPerWindow: number;
+}
+
+export interface SprintInsightDto {
+  sprintId: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  phase: SprintPhase;
+  durationDays: number;
+  taskCount: number;
+  unestimatedTaskCount: number;
+  plannedPoints: number;
+  /** For closed sprints, only work finished by the end date. */
+  completedPoints: number;
+  completedLatePoints: number;
+  scopeAddedPoints: number;
+  completionRate: number | null;
+  elapsedRatio: number | null;
+  suggestedPoints: number | null;
+  suggestedMinPoints: number | null;
+  suggestedMaxPoints: number | null;
+  health: SprintHealth;
+  healthReason: string;
+}
+
+export interface SprintInsightsDto {
+  teamId: string;
+  teamName: string;
+  baseline: CapacityBaselineDto | null;
+  trend: SprintTrendDto;
+  /** Oldest first. */
+  sprints: SprintInsightDto[];
+  generatedAtUtc: string;
+}
+
+/** Members always get their own team (teamId optional); admins must pass a teamId. */
+export async function getSprintInsights(teamId?: string | null): Promise<SprintInsightsDto> {
+  const query = teamId ? `?teamId=${encodeURIComponent(teamId)}` : "";
+  return apiRequest<SprintInsightsDto>(`/api/Sprints/insights${query}`);
+}
+
 // --- Task types ---
 
 export interface TaskDto {
@@ -160,6 +225,8 @@ export interface TaskDto {
   title: string;
   description: string | null;
   status: string;
+  /** 1-100, or null when unestimated. */
+  storyPoints: number | null;
   assigneeId: string | null;
   assigneeName: string | null;
   sprintId: string;
@@ -175,6 +242,7 @@ export async function createTask(data: {
   description?: string | null;
   assigneeId?: string | null;
   sprintId: string;
+  storyPoints?: number | null;
 }): Promise<TaskDto> {
   return apiRequest<TaskDto>("/api/Tasks", {
     method: "POST",
@@ -213,6 +281,17 @@ export async function updateTaskStatus(
   await apiRequest<void>(`/api/Tasks/${taskId}/status`, {
     method: "PATCH",
     body: JSON.stringify({ status }),
+  });
+}
+
+/** Sets or clears (null) only the story points, leaving other fields untouched. */
+export async function updateTaskStoryPoints(
+  taskId: string,
+  storyPoints: number | null
+): Promise<void> {
+  await apiRequest<void>(`/api/Tasks/${taskId}/story-points`, {
+    method: "PATCH",
+    body: JSON.stringify({ storyPoints }),
   });
 }
 
